@@ -1,0 +1,105 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function isInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+export async function listDirectory(root, relPath = '') {
+  const realRoot = await fs.realpath(root);
+  const target = path.resolve(realRoot, relPath);
+  if (!isInside(realRoot, target)) throw httpError(403, 'Path outside root');
+  let realTarget;
+  try {
+    realTarget = await fs.realpath(target);
+  } catch {
+    throw httpError(404, 'Not found');
+  }
+  if (!isInside(realRoot, realTarget)) throw httpError(403, 'Path outside root');
+  const dirents = await fs.readdir(realTarget, { withFileTypes: true }).catch((e) => {
+    throw httpError(e.code === 'ENOTDIR' ? 400 : 404, 'Cannot list directory');
+  });
+  const entries = await Promise.all(
+    dirents.map(async (d) => {
+      let isDir = d.isDirectory();
+      if (d.isSymbolicLink()) {
+        try {
+          const real = await fs.realpath(path.join(realTarget, d.name));
+          // Symlinks leaving the root are not exposed.
+          if (!isInside(realRoot, real)) return null;
+          isDir = (await fs.stat(real)).isDirectory();
+        } catch {
+          return null;
+        }
+      }
+      return {
+        name: d.name,
+        path: path.relative(realRoot, path.join(realTarget, d.name)).split(path.sep).join('/'),
+        type: isDir ? 'directory' : 'file',
+      };
+    }),
+  );
+  return entries
+    .filter(Boolean)
+    .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) : a.type === 'directory' ? -1 : 1));
+}
+
+function httpError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+function send(res, status, body, type = 'text/plain; charset=utf-8') {
+  res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' });
+  res.end(body);
+}
+
+export function createServer(root) {
+  return http.createServer(async (req, res) => {
+    try {
+      const host = (req.headers.host ?? '').replace(/:\d+$/, '');
+      if (!LOOPBACK.has(host)) return send(res, 403, 'Forbidden');
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
+      const url = new URL(req.url, 'http://localhost');
+      if (url.pathname === '/api/tree') {
+        const entries = await listDirectory(root, url.searchParams.get('path') ?? '');
+        return send(res, 200, JSON.stringify(entries), 'application/json; charset=utf-8');
+      }
+      let name = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
+      const file = path.join(PUBLIC_DIR, path.normalize(name));
+      if (!isInside(PUBLIC_DIR, file)) return send(res, 403, 'Forbidden');
+      try {
+        const data = await fs.readFile(file);
+        return send(res, 200, data, MIME[path.extname(file)] ?? 'application/octet-stream');
+      } catch {
+        return send(res, 404, 'Not found');
+      }
+    } catch (err) {
+      send(res, err.status ?? 500, err.status ? err.message : 'Internal error');
+    }
+  });
+}
+
+export function startServer({ root, port = 3000, explicitPort = false }) {
+  const server = createServer(root);
+  return new Promise((resolve, reject) => {
+    const tryListen = (p, attemptsLeft) => {
+      const onError = (err) => {
+        if (err.code === 'EADDRINUSE' && !explicitPort && attemptsLeft > 0) tryListen(p + 1, attemptsLeft - 1);
+        else reject(err);
+      };
+      server.once('error', onError);
+      server.listen(p, '127.0.0.1', () => {
+        server.off('error', onError);
+        resolve({ server, port: server.address().port, url: `http://localhost:${server.address().port}` });
+      });
+    };
+    tryListen(port, 50);
+  });
+}
