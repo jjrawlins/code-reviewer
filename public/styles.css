@@ -41,6 +41,8 @@ body { background: #f4f5f7; color: #1f2328; }
 }
 .titlebar:active { cursor: grabbing; }
 .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.window .warn { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 12px; font-size: 12px; line-height: 1.4; color: #7d4e00; background: #fff8c5; border-top: 1px solid #d4a72c; pointer-events: none; }
+.window .warn[hidden] { display: none; }
 .close { border: 0; background: transparent; font-size: 18px; line-height: 1; width: 24px; height: 24px; border-radius: 6px; cursor: pointer; color: #57606a; }
 .close:hover { background: #ffebe9; color: #cf222e; }
 .window .body { flex: 1; margin: 0; padding: 10px 12px; overflow: auto; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2; }

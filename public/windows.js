@@ -5,7 +5,8 @@ import { pathColor } from './path-color.js';
 import { clampGeometry } from './geometry.js';
 import { scheduleSave } from './workspace.js';
 import { getScale, getView, clientToWorld } from './viewport.js';
-import { addLink, notifyMoved, removeLinksFor, serializeLinks } from './connections.js';
+import { addLink, notifyMoved, removeLinksFor, removeLink, linksFor, serializeLinks } from './connections.js';
+import { initWatch, syncWatch } from './watch.js';
 
 const canvas = document.getElementById('canvas');
 const world = document.getElementById('world');
@@ -64,36 +65,107 @@ function makeDraggable(el, handle) {
   });
 }
 
+// Shows (or clears, with '') the warning banner overlaid on the bottom of the window (it does not shift the code).
+function setWarning(el, message) {
+  const banner = el.querySelector('.warn');
+  banner.hidden = !message;
+  banner.textContent = message ? '⚠ ' + message : '';
+}
+
 function showError(code, message) {
+  setWarning(code.closest('.window'), '');
   code.textContent = message;
   code.parentElement.classList.add('error-body');
 }
 
-async function fill(code, entry) {
+// Loads (or reloads) the file into the window. A newer call supersedes an older one still in flight. Reloads keep the
+// scroll position, skip identical content, and reconcile connection lines with the new text.
+function fill(el, entry) {
+  return (el._pending = doFill(el, entry));
+}
+
+async function doFill(el, entry) {
+  const pre = el.querySelector('pre');
+  const code = pre.querySelector('code');
+  const seq = (el._seq = (el._seq ?? 0) + 1);
+  const stale = () => seq !== el._seq;
   let file;
   try {
     const res = await fetch('/api/file?path=' + encodeURIComponent(entry.path));
+    if (stale()) return el._pending; // a newer load owns the window now
     if (!res.ok) {
       const reasons = { 413: 'File is too large to display.', 415: 'Binary file cannot be displayed.' };
+      el._content = null;
       showError(code, reasons[res.status] ?? `Cannot load file (${res.status}).`);
       return res.status === 404 ? 'missing' : 'error';
     }
     file = await res.json();
   } catch {
+    if (stale()) return el._pending; // a newer load owns the window now
+    el._content = null;
     showError(code, 'Cannot load file.');
     return 'error';
   }
+  if (stale()) return el._pending; // a newer load owns the window now
+  if (file.content === el._content && !pre.classList.contains('error-body')) return 'ok'; // nothing changed
+  const reload = el._content !== undefined; // false for the first successful load
+  const { scrollTop, scrollLeft } = pre;
+  const restoreScroll = () => {
+    if (!reload) return;
+    pre.scrollTop = scrollTop;
+    pre.scrollLeft = scrollLeft;
+  };
+  pre.classList.remove('error-body');
+  el._content = file.content;
   code.textContent = file.content; // plain text first, never interpreted as HTML
-  const symbols = fetch('/api/symbols?path=' + encodeURIComponent(entry.path)).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  restoreScroll();
+  // null (not []) marks a failed analysis, so the window can warn that symbols and links are unavailable
+  const symbols = fetch('/api/symbols?path=' + encodeURIComponent(entry.path)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   try {
     const html = await highlight(file.content, entry.name);
+    if (stale()) return el._pending; // a newer load owns the window now
     if (html !== null) code.innerHTML = html; // escaped by highlight.js
   } catch {
     // keep plain text if the highlighter fails to load
   }
   const list = await symbols;
-  if (code.textContent === file.content) wrapSymbols(code, list); // ranges are offsets into the original text
+  if (stale()) return el._pending; // a newer load owns the window now
+  setWarning(el, list === null ? 'Symbols unavailable: this file could not be analysed, so symbols and connection lines don’t work.' : '');
+  if (code.textContent === file.content) wrapSymbols(code, list ?? []); // ranges are offsets into the original text
+  restoreScroll();
+  if (reload) {
+    reconcileLinks(el);
+  }
   return 'ok';
+}
+
+// After a reload, re-resolves every link touching the window against the new text: a link survives only while its
+// source symbol still resolves to a declaration in the destination window (re-anchored, or moved if the declaration
+// shifted); otherwise it is removed.
+async function reconcileLinks(el) {
+  const seq = el._seq;
+  await Promise.all(linksFor(el).map(async (link) => {
+    const { srcEl, dstEl } = link;
+    const sym = srcEl.querySelector(`.sym[data-start="${link.srcOffset}"]`);
+    let def = null;
+    let unknown = false; // lookup failed for a reason other than "not found": leave the link alone
+    if (sym) {
+      try {
+        const res = await fetch(`/api/definition?path=${encodeURIComponent(srcEl.dataset.path)}&line=${sym.dataset.line}&col=${sym.dataset.col}`);
+        if (res.ok) def = await res.json();
+        else unknown = res.status !== 404;
+      } catch {
+        unknown = true;
+      }
+    }
+    if (el._seq !== seq || !linksFor(el).includes(link)) return; // superseded by a newer reload, or closed meanwhile
+    if (unknown) return;
+    const fits = def && def.path === dstEl.dataset.path && def.offset < dstEl.querySelector('code').textContent.length;
+    if (!fits) return removeLink(link);
+    if (def.offset !== link.dstOffset) removeLink(link);
+    connectSymbol(srcEl, sym, dstEl, def.offset, false);
+  }));
+  save();
 }
 
 function toast(message) {
@@ -282,6 +354,7 @@ function createWindow(entry, key) {
   el.className = 'window';
   el.dataset.id = nextId++;
   el.dataset.path = entry.path;
+  el._entry = entry;
   el.style.setProperty('--window-color', pathColor(entry.path));
 
   const title = document.createElement('div');
@@ -299,8 +372,12 @@ function createWindow(entry, key) {
     windows.delete(key);
     removeLinksFor(el);
     el.remove();
+    syncWatch();
     save();
   });
+  const warn = document.createElement('div');
+  warn.className = 'warn';
+  warn.hidden = true;
   title.append(name, close);
 
   const pre = document.createElement('pre');
@@ -315,7 +392,7 @@ function createWindow(entry, key) {
     onSymbolClick(sym, el, entry);
   });
 
-  el.append(title, pre);
+  el.append(title, pre, warn);
   el.style.minWidth = MIN_W + 'px';
   el.style.minHeight = MIN_H + 'px';
   el.addEventListener('pointerdown', () => raise(el));
@@ -333,7 +410,8 @@ function mount(el, key, entry) {
   world.append(el);
   windows.set(key, el);
   el.addEventListener('filled', save, { once: true }); // registered after placement listeners, so it sees final geometry
-  const filled = fill(el.querySelector('code'), entry);
+  syncWatch();
+  const filled = fill(el, entry);
   filled.finally(() => el.dispatchEvent(new Event('filled')));
   return filled;
 }
@@ -376,6 +454,7 @@ export async function restoreWindows(saved) {
     if ((await mount(el, key, entry)) === 'missing') {
       windows.delete(key);
       el.remove();
+      syncWatch();
     } else {
       const pre = el.querySelector('pre');
       pre.scrollTop = Number(el.dataset.scrollTop);
@@ -392,3 +471,12 @@ export async function restoreWindows(saved) {
     connectSymbol(srcEl, sym, dstEl, l.dstOffset, false);
   }
 }
+
+const reload = (el) => fill(el, el._entry);
+initWatch({
+  paths: () => [...windows.values()].map((el) => el.dataset.path),
+  onChange: (path) => {
+    for (const el of windows.values()) if (el.dataset.path === path) reload(el);
+  },
+  onReconnect: () => windows.forEach(reload),
+});

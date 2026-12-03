@@ -133,15 +133,23 @@ export function serializeLinks() {
 
 // Removes every link into or out of a closed window.
 export function removeLinksFor(el) {
-  for (const link of [...(byWindow.get(el) ?? [])]) {
-    link.path.remove();
-    link.gradient.remove();
-    byKey.delete(link.key);
-    byWindow.get(link.srcEl)?.delete(link);
-    byWindow.get(link.dstEl)?.delete(link);
-  }
+  for (const link of linksFor(el)) removeLink(link);
   resizeObserver.unobserve(el);
   views.delete(el);
   byWindow.delete(el);
   dirty.delete(el);
+}
+
+// Links touching a window (a snapshot, safe to modify links while iterating).
+export function linksFor(el) {
+  return [...(byWindow.get(el) ?? [])];
+}
+
+// Removes a single link.
+export function removeLink(link) {
+  link.path.remove();
+  link.gradient.remove();
+  byKey.delete(link.key);
+  byWindow.get(link.srcEl)?.delete(link);
+  byWindow.get(link.dstEl)?.delete(link);
 }

@@ -75,3 +75,94 @@ test('http: /api/file and vendor route', async () => {
   assert.equal((await fetch(`${a.url}/vendor/highlight.js/es/..%2F..%2Fpackage.json`)).status, 403);
   a.server.close();
 });
+
+// --- file watching ---
+
+async function openStream(url, client) {
+  const ac = new AbortController();
+  const res = await fetch(`${url}/api/watch?client=${client}`, { signal: ac.signal });
+  const events = [];
+  const waiters = [];
+  (async () => {
+    let buf = '';
+    const dec = new TextDecoder();
+    try {
+      for await (const chunk of res.body) {
+        buf += dec.decode(chunk, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const m = /^event: (\w+)\ndata: (.*)$/m.exec(buf.slice(0, i));
+          buf = buf.slice(i + 2);
+          if (m) {
+            events.push(JSON.parse(m[2]));
+            waiters.splice(0).forEach((w) => w());
+          }
+        }
+      }
+    } catch {
+      // aborted
+    }
+  })();
+  const next = async (ms = 2000) => {
+    const n = events.length;
+    if (events.length <= n) await Promise.race([new Promise((r) => waiters.push(r)), new Promise((r) => setTimeout(r, ms))]);
+    return events.length > n ? events[n] : null;
+  };
+  return { events, next, close: () => ac.abort() };
+}
+
+const put = (url, body) => fetch(`${url}/api/watch`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('watch: change, rename-save, delete and recreate are reported; watchers are shared and released', async () => {
+  fs.writeFileSync(path.join(root, 'w.txt'), '1');
+  const s = await startServer({ root, port: 0 });
+  const a = await openStream(s.url, 'a');
+  const b = await openStream(s.url, 'b');
+  await wait(50);
+  assert.equal((await put(s.url, { client: 'a', paths: ['w.txt'] })).status, 204);
+  assert.equal((await put(s.url, { client: 'b', paths: ['w.txt'] })).status, 204);
+  assert.equal(s.server.hub.watcherCount(), 1);
+
+  const pa = a.next(), pb = b.next();
+  fs.writeFileSync(path.join(root, 'w.txt'), '2');
+  assert.equal(await pa, 'w.txt');
+  assert.equal(await pb, 'w.txt');
+
+  const p2 = a.next();
+  fs.writeFileSync(path.join(root, 'w.tmp'), '3');
+  fs.renameSync(path.join(root, 'w.tmp'), path.join(root, 'w.txt'));
+  assert.equal(await p2, 'w.txt');
+
+  const p3 = a.next();
+  fs.unlinkSync(path.join(root, 'w.txt'));
+  assert.equal(await p3, 'w.txt');
+  const p4 = a.next();
+  fs.writeFileSync(path.join(root, 'w.txt'), '4');
+  assert.equal(await p4, 'w.txt');
+
+  await put(s.url, { client: 'b', paths: [] });
+  assert.equal(s.server.hub.watcherCount(), 1);
+  a.close();
+  await wait(100);
+  assert.equal(s.server.hub.watcherCount(), 0);
+  b.close();
+  s.server.close();
+  s.server.closeAllConnections?.();
+});
+
+test('watch: outside-root paths are not watched; bad requests rejected', async () => {
+  const s = await startServer({ root, port: 0 });
+  const a = await openStream(s.url, 'c');
+  await wait(50);
+  assert.equal((await put(s.url, { client: 'c', paths: ['../outside/x', 'link/x', '/etc/passwd'] })).status, 204);
+  assert.equal(s.server.hub.watcherCount(), 0);
+  assert.equal((await put(s.url, { client: 'nope', paths: [] })).status, 404);
+  assert.equal((await put(s.url, { client: 'c' })).status, 400);
+  assert.equal((await fetch(`${s.url}/api/watch`)).status, 400);
+  const bad = await fetch(`${s.url}/api/watch`, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: '{}' });
+  assert.equal(bad.status, 415);
+  a.close();
+  s.server.close();
+  s.server.closeAllConnections?.();
+});
