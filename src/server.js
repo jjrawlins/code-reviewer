@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { readWorkspace, writeWorkspace, readBody } from './workspace.js';
+import { createWatchHub } from './watcher.js';
 import { Ctx, listIdentifiers, findDefinition } from './symbols/index.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -118,28 +119,44 @@ function httpError(status, message) {
   return Object.assign(new Error(message), { status });
 }
 
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
 function send(res, status, body, type = 'text/plain; charset=utf-8') {
   res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' });
   res.end(body);
 }
 
 export function createServer(root) {
-  return http.createServer(async (req, res) => {
+  const hub = createWatchHub(root);
+  const server = http.createServer(async (req, res) => {
     try {
       const host = (req.headers.host ?? '').replace(/:\d+$/, '');
       if (!LOOPBACK.has(host)) return send(res, 403, 'Forbidden');
       const url = new URL(req.url, 'http://localhost');
-      if (req.method === 'PUT' && url.pathname === '/api/workspace') {
-        const origin = req.headers.origin;
-        if (origin !== undefined) {
-          let originHost = null;
-          try {
-            originHost = new URL(origin).host;
-          } catch {
-            // malformed origin is rejected below
-          }
-          if (originHost !== req.headers.host) return send(res, 403, 'Forbidden');
+      if (req.method === 'PUT' && url.pathname === '/api/watch') {
+        if (!sameOrigin(req)) return send(res, 403, 'Forbidden');
+        if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) return send(res, 415, 'Expected application/json');
+        let doc;
+        try {
+          doc = JSON.parse(await readBody(req));
+        } catch {
+          throw httpError(400, 'Invalid JSON');
         }
+        if (typeof doc?.client !== 'string' || !Array.isArray(doc.paths)) throw httpError(400, 'Invalid body');
+        if (!(await hub.setPaths(doc.client, doc.paths.filter((p) => typeof p === 'string')))) throw httpError(404, 'Unknown client');
+        res.writeHead(204, { 'X-Content-Type-Options': 'nosniff' });
+        return res.end();
+      }
+      if (req.method === 'PUT' && url.pathname === '/api/workspace') {
+        if (!sameOrigin(req)) return send(res, 403, 'Forbidden');
         if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) return send(res, 415, 'Expected application/json');
         let doc;
         const body = await readBody(req);
@@ -153,6 +170,19 @@ export function createServer(root) {
         return res.end();
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
+      if (url.pathname === '/api/watch' && req.method === 'GET') {
+        const id = url.searchParams.get('client');
+        if (!id || id.length > 100 || !sameOrigin(req)) return send(res, 400, 'Bad request');
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+        res.write(': connected\n\n');
+        hub.connect(id, (rel) => res.write(`event: change\ndata: ${JSON.stringify(rel)}\n\n`));
+        const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+        res.on('close', () => {
+          clearInterval(ping);
+          hub.disconnect(id);
+        });
+        return;
+      }
       if (url.pathname === '/api/workspace') {
         return send(res, 200, JSON.stringify(await readWorkspace(root)), 'application/json; charset=utf-8');
       }
@@ -197,6 +227,9 @@ export function createServer(root) {
       send(res, err.status ?? 500, err.status ? err.message : 'Internal error');
     }
   });
+  server.on('close', () => hub.closeAll());
+  server.hub = hub;
+  return server;
 }
 
 export function startServer({ root, port = 3000, explicitPort = false }) {
