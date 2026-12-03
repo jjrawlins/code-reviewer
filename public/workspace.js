@@ -3,7 +3,7 @@ const DEBOUNCE_MS = 300;
 let doc = { version: 1, windows: [] }; // last loaded document; unknown top-level keys are carried through
 let enabled = false;
 let timer = null;
-let pending = null; // getter for the current windows array
+let pending = null; // getter for the current state: { windows, links }
 let lastSaved = null;
 
 export async function loadWorkspace() {
@@ -13,18 +13,18 @@ export async function loadWorkspace() {
   } catch {
     // keep the empty workspace
   }
-  lastSaved = JSON.stringify(doc.windows);
+  lastSaved = JSON.stringify({ windows: doc.windows, links: doc.links ?? [] });
   return doc;
 }
 
 function send(keepalive = false) {
   timer = null;
-  const windows = pending?.();
-  if (!windows) return;
-  const serialized = JSON.stringify(windows);
+  const state = pending?.();
+  if (!state) return;
+  const serialized = JSON.stringify(state);
   if (serialized === lastSaved) return;
   lastSaved = serialized;
-  doc = { ...doc, windows };
+  doc = { ...doc, ...state };
   fetch('/api/workspace', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -40,9 +40,9 @@ export function enableSaving() {
   enabled = true;
 }
 
-export function scheduleSave(getWindows) {
+export function scheduleSave(getState) {
   if (!enabled) return;
-  pending = getWindows;
+  pending = getState;
   clearTimeout(timer);
   timer = setTimeout(send, DEBOUNCE_MS);
 }

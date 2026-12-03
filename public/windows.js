@@ -4,7 +4,7 @@ import { computeLeft, computeTop, computeSize, GAP, MAX_WIDTH } from './placemen
 import { pathColor } from './path-color.js';
 import { clampGeometry } from './geometry.js';
 import { scheduleSave } from './workspace.js';
-import { addLink, notifyMoved, removeLinksFor } from './connections.js';
+import { addLink, notifyMoved, removeLinksFor, serializeLinks } from './connections.js';
 
 const canvas = document.getElementById('canvas');
 const MIN_W = 200;
@@ -19,11 +19,18 @@ export function serializeWindows() {
   return [...windows.values()]
     .filter((el) => el.style.visibility !== 'hidden') // definition windows are saved once placed
     .sort((a, b) => Number(a.style.zIndex) - Number(b.style.zIndex))
-    .map((el) => ({ path: el.dataset.path, x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight, scrollTop: Math.round(el.querySelector('pre').scrollTop), scrollLeft: Math.round(el.querySelector('pre').scrollLeft) }));
+    .map((el) => ({ id: Number(el.dataset.id), path: el.dataset.path, x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight, scrollTop: Math.round(el.querySelector('pre').scrollTop), scrollLeft: Math.round(el.querySelector('pre').scrollLeft) }));
+}
+
+// Windows plus the links between them (only links whose both windows are saved).
+export function serializeState() {
+  const windows = serializeWindows();
+  const ids = new Set(windows.map((w) => w.id));
+  return { windows, links: serializeLinks().filter((l) => ids.has(l.src) && ids.has(l.dst)) };
 }
 
 function save() {
-  scheduleSave(serializeWindows);
+  scheduleSave(serializeState);
 }
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -134,17 +141,8 @@ function openDefinition(def, srcEl, srcEntry, symTopViewport, sym) {
     );
   }
   const connect = (dstEl) => {
-    const pre = dstEl.querySelector('pre');
-    const srcCode = srcEl.querySelector('code');
-    addLink({
-      key: `${srcEl.dataset.id}:${sym.dataset.start}>${dstEl.dataset.id}:${def.offset}`,
-      srcEl, dstEl,
-      src: symAnchor(srcEl.querySelector('pre'), srcCode, sym),
-      dst: declAnchor(pre, pre.querySelector('code'), def.offset),
-      srcColor: pathColor(srcEntry.path),
-      dstColor: pathColor(def.path),
-      animate,
-    });
+    connectSymbol(srcEl, sym, dstEl, def.offset, animate);
+    save();
   };
   const key = `${def.path}#${nextId}`; // always a new window, even if the file is already open
   const canvasRect = canvas.getBoundingClientRect();
@@ -165,6 +163,21 @@ function openDefinition(def, srcEl, srcEntry, symTopViewport, sym) {
     connect(el);
   }, { once: true });
   mount(el, key, entry);
+}
+
+// Draws the link from a symbol span in `srcEl` to the declaration at `dstOffset` in `dstEl`.
+function connectSymbol(srcEl, sym, dstEl, dstOffset, animate) {
+  const pre = dstEl.querySelector('pre');
+  const srcOffset = Number(sym.dataset.start);
+  addLink({
+    key: `${srcEl.dataset.id}:${srcOffset}>${dstEl.dataset.id}:${dstOffset}`,
+    srcEl, dstEl, srcOffset, dstOffset,
+    src: symAnchor(srcEl.querySelector('pre'), srcEl.querySelector('code'), sym),
+    dst: declAnchor(pre, pre.querySelector('code'), dstOffset),
+    srcColor: pathColor(srcEl.dataset.path),
+    dstColor: pathColor(dstEl.dataset.path),
+    animate,
+  });
 }
 
 // Sizes and scrolls a freshly filled definition window so it shows exactly the declaration's lines, and positions
@@ -334,6 +347,7 @@ export function openFile(entry) {
 // Reopens windows saved in the workspace at their saved geometry. Files that no longer exist are dropped.
 export async function restoreWindows(saved) {
   const canvasW = canvas.clientWidth, canvasH = canvas.clientHeight;
+  const restored = new Map(); // saved window id -> element
   await Promise.all(saved.windows.map(async (w) => {
     const entry = { name: w.path.split('/').pop(), path: w.path };
     const key = windows.has(w.path) ? `${w.path}#${nextId}` : w.path;
@@ -351,6 +365,14 @@ export async function restoreWindows(saved) {
       pre.scrollTop = Number(el.dataset.scrollTop);
       pre.scrollLeft = Number(el.dataset.scrollLeft);
       el.style.visibility = '';
+      if (Number.isFinite(w.id)) restored.set(w.id, el);
     }
   }));
+  // Rebuild saved links from their offsets; any that no longer fit the restored windows are dropped (and pruned on save).
+  for (const l of saved.links ?? []) {
+    const srcEl = restored.get(l.src), dstEl = restored.get(l.dst);
+    const sym = srcEl?.querySelector(`.sym[data-start="${l.srcOffset}"]`);
+    if (!sym || !dstEl || !(l.dstOffset >= 0 && l.dstOffset < dstEl.querySelector('code').textContent.length)) continue;
+    connectSymbol(srcEl, sym, dstEl, l.dstOffset, false);
+  }
 }

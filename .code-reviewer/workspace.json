@@ -2,49 +2,64 @@
   "version": 1,
   "windows": [
     {
-      "path": ".code-reviewer/workspace.json",
-      "x": 770,
-      "y": 357,
-      "width": 576,
-      "height": 687,
-      "scrollTop": 0,
-      "scrollLeft": 0
-    },
-    {
-      "path": "src/parser.js",
-      "x": 898,
-      "y": 409,
-      "width": 400,
-      "height": 400,
-      "scrollTop": 189,
-      "scrollLeft": 0
-    },
-    {
-      "path": "src/parser.js",
-      "x": 576,
-      "y": 28,
-      "width": 400,
-      "height": 400,
-      "scrollTop": 530,
-      "scrollLeft": 0
-    },
-    {
+      "id": 1,
       "path": "src/parser.js",
       "x": 20,
-      "y": 20,
-      "width": 439,
-      "height": 291,
-      "scrollTop": 920,
+      "y": 14,
+      "width": 560,
+      "height": 1094,
+      "scrollTop": 337,
       "scrollLeft": 0
     },
     {
+      "id": 2,
       "path": "src/parser.js",
-      "x": 484,
-      "y": 20,
-      "width": 400,
-      "height": 400,
-      "scrollTop": 189,
+      "x": 605,
+      "y": 725,
+      "width": 527,
+      "height": 120,
+      "scrollTop": 310,
       "scrollLeft": 0
+    },
+    {
+      "id": 3,
+      "path": "src/parser.js",
+      "x": 1152,
+      "y": 743,
+      "width": 600,
+      "height": 174,
+      "scrollTop": 160,
+      "scrollLeft": 0
+    },
+    {
+      "id": 4,
+      "path": "src/parser.js",
+      "x": 663,
+      "y": 318,
+      "width": 600,
+      "height": 174,
+      "scrollTop": 591,
+      "scrollLeft": 0
+    }
+  ],
+  "links": [
+    {
+      "src": 1,
+      "srcOffset": 1431,
+      "dst": 4,
+      "dstOffset": 930
+    },
+    {
+      "src": 1,
+      "srcOffset": 1812,
+      "dst": 2,
+      "dstOffset": 533
+    },
+    {
+      "src": 2,
+      "srcOffset": 561,
+      "dst": 3,
+      "dstOffset": 285
     }
   ]
 }

@@ -24,7 +24,14 @@ export function validateWorkspace(doc) {
   for (const w of doc.windows) {
     if (!w || typeof w !== 'object' || typeof w.path !== 'string' || !w.path) return 'Invalid window path';
     for (const k of ['x', 'y', 'width', 'height']) if (!Number.isFinite(w[k])) return `Invalid window ${k}`;
-    for (const k of ['scrollTop', 'scrollLeft']) if (w[k] !== undefined && !Number.isFinite(w[k])) return `Invalid window ${k}`;
+    for (const k of ['scrollTop', 'scrollLeft', 'id']) if (w[k] !== undefined && !Number.isFinite(w[k])) return `Invalid window ${k}`;
+  }
+  if (doc.links !== undefined) {
+    if (!Array.isArray(doc.links)) return 'links must be an array';
+    for (const l of doc.links) {
+      if (!l || typeof l !== 'object') return 'Invalid link';
+      for (const k of ['src', 'srcOffset', 'dst', 'dstOffset']) if (!Number.isFinite(l[k])) return `Invalid link ${k}`;
+    }
   }
   return null;
 }
