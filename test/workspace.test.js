@@ -106,3 +106,21 @@ test('PUT: scroll offsets are optional, stored, and validated', async () => {
     server.close();
   }
 });
+
+test('PUT: accepts window ids and links, rejects malformed links', async () => {
+  const { root, file } = mkRoot();
+  const { server, url } = await startServer({ root, port: 0 });
+  try {
+    const link = { src: 1, srcOffset: 5, dst: 2, dstOffset: 40 };
+    const doc = { version: 1, windows: [{ ...win, id: 1 }, { ...win, id: 2 }], links: [link] };
+    assert.equal((await put(url, doc)).status, 204);
+    assert.deepEqual(await (await fetch(`${url}/api/workspace`)).json(), doc);
+    const before = fs.readFileSync(file, 'utf8');
+    assert.equal((await put(url, { ...doc, links: [{ ...link, dstOffset: 'x' }] })).status, 400);
+    assert.equal((await put(url, { ...doc, links: {} })).status, 400);
+    assert.equal((await put(url, { version: 1, windows: [{ ...win, id: 'a' }] })).status, 400);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  } finally {
+    server.close();
+  }
+});

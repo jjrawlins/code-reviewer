@@ -1,4 +1,4 @@
-import { openFile, restoreWindows, serializeWindows } from "./windows.js";
+import { openFile, restoreWindows, serializeState } from "./windows.js";
 import { loadWorkspace, enableSaving, scheduleSave } from "./workspace.js";
 
 const tree = document.getElementById('tree');
@@ -65,5 +65,5 @@ try {
   await restoreWindows(await loadWorkspace());
 } finally {
   enableSaving();
-  scheduleSave(serializeWindows); // prunes windows whose files disappeared
+  scheduleSave(serializeState); // prunes windows whose files disappeared
 }

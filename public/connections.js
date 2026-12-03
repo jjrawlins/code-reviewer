@@ -87,7 +87,7 @@ export function notifyMoved(el) {
 }
 
 // Adds (or reuses) a link. `src`/`dst` are { x0, x1, y } in body scroll-content coordinates.
-export function addLink({ key, srcEl, dstEl, src, dst, srcColor, dstColor, animate }) {
+export function addLink({ key, srcEl, dstEl, src, dst, srcColor, dstColor, animate, srcOffset, dstOffset }) {
   register(srcEl);
   register(dstEl);
   let link = byKey.get(key);
@@ -110,7 +110,7 @@ export function addLink({ key, srcEl, dstEl, src, dst, srcColor, dstColor, anima
     path.setAttribute('stroke', `url(#${id})`);
     path.setAttribute('pathLength', '1');
     svg.append(path);
-    link = { key, srcEl, dstEl, src, dst, path, gradient };
+    link = { key, srcEl, dstEl, src, dst, path, gradient, srcOffset, dstOffset };
     byKey.set(key, link);
     byWindow.get(srcEl).add(link);
     byWindow.get(dstEl).add(link);
@@ -122,6 +122,13 @@ export function addLink({ key, srcEl, dstEl, src, dst, srcColor, dstColor, anima
       { duration: 450, easing: 'ease-out' },
     );
   }
+}
+
+// Logical records ({ src, srcOffset, dst, dstOffset }, windows by id) of all links; geometry is not stored.
+export function serializeLinks() {
+  return [...byKey.values()].map((l) => ({
+    src: Number(l.srcEl.dataset.id), srcOffset: l.srcOffset, dst: Number(l.dstEl.dataset.id), dstOffset: l.dstOffset,
+  }));
 }
 
 // Removes every link into or out of a closed window.
