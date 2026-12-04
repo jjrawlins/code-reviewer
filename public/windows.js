@@ -25,6 +25,21 @@ export function serializeWindows() {
     .map((el) => ({ id: Number(el.dataset.id), path: el.dataset.path, x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight, scrollTop: Math.round(el.querySelector('pre').scrollTop), scrollLeft: Math.round(el.querySelector('pre').scrollLeft), ...(el._entry.searchSymbol && { searchSymbol: el._entry.searchSymbol }) }));
 }
 
+// How the window was opened, derived from the search symbol that main persists on symbol-search windows.
+const originOf = (el) => (el._entry.searchSymbol ? { origin: 'symbol-search', symbol: el._entry.searchSymbol.name } : { origin: 'file', symbol: null });
+
+const windowEl = (id) => [...windows.values()].find((el) => Number(el.dataset.id) === id);
+
+// Visible windows as recipe candidates: id (creation order), provenance, geometry and bounds in world coordinates.
+export function recipeWindows() {
+  return serializeWindows().map((w) => ({ ...w, ...originOf(windowEl(w.id)), left: w.x, top: w.y, right: w.x + w.width, bottom: w.y + w.height }));
+}
+
+// Marks the windows with the given ids as part of the current recipe selection.
+export function highlightWindows(ids) {
+  for (const el of windows.values()) el.classList.toggle('recipe-member', ids.has(Number(el.dataset.id)));
+}
+
 // Windows plus the links between them (only links whose both windows are saved).
 export function serializeState() {
   const windows = serializeWindows();

@@ -1,5 +1,6 @@
 import { openFile, restoreWindows, serializeState, windowBounds } from "./windows.js";
 import { restoreView, onViewChange, setBoundsProvider } from "./viewport.js";
+import "./recipe.js";
 import { initSearch } from "./search.js";
 import { loadWorkspace, enableSaving, scheduleSave } from "./workspace.js";
 
